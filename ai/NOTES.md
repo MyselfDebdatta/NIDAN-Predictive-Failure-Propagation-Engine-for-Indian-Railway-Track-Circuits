@@ -105,3 +105,25 @@ NIDAN addresses this explicitly (spec Sec. 7.3):
 - **Performance**: batched T1 isolation-forest scoring and twin-result reuse for cloned
   benchmark circuits keep the 500-circuit CPU scoring gate under 60 s (measured 38.19 s locally
   after the change).
+
+---
+
+## 5. Local Verification Notes (29 Nov 2026)
+
+### Performance gate is hardware-dependent
+
+- `ai/tests/test_worker_and_publish.py::test_500_circuit_cpu_scoring_under_60s` is a
+  **local-only benchmark**. `ai-ci` deselects slow tests (`-m "not slow"`), so CI does not
+  enforce the 60 s threshold.
+- The 60 s budget was calibrated on the Ubuntu CI-equivalent host, where it measured 38.19 s.
+  On a Windows 11 host (Python 3.14.2, same seed 42, 500 circuits) the same gate measured
+  79.12 s; the non-slow suite took 215 s there versus 108 s in CI. This is host speed, not a
+  regression: all 49 non-slow tests pass on both hosts.
+- Do not weaken the assertion to hide a slow host. Record the hardware in any performance
+  report and treat a failure as a prompt to profile.
+
+### Line endings
+
+- The repository now normalises text files to LF through `.gitattributes`. On a Windows host
+  with `core.autocrlf=true`, committed LF files otherwise check out as CRLF and Prettier/ESLint
+  reports false `Delete CR` errors even though the blobs and CI are clean.

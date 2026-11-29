@@ -1,0 +1,18 @@
+# Keep text files LF in the repository and in every checkout.
+# Without this, core.autocrlf=true on Windows converts committed LF files to
+# CRLF in the working tree, which makes Prettier/ESLint report false errors.
+* text=auto eol=lf
+
+# Binary assets must not be line-ending normalised.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.pdf binary
+*.sqlite binary
+*.sqlite3 binary
+*.pyc binary

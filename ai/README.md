@@ -66,6 +66,11 @@ pytest ai/tests -m "not slow and not integration"
 pytest ai/tests -m slow
 ```
 
+The slow tests (`pytest ai/tests -m slow`) are a local performance benchmark, not part of
+`ai-ci`. The 500-circuit CPU gate was calibrated on the CI-equivalent host (38.19 s); on a
+slower Windows host the same run can exceed the 60 s budget even though all 49 non-slow tests
+pass. See `NOTES.md` section 5 before interpreting a local slow-test failure.
+
 `ai-integration-ci` (`.github/workflows/ci.yml`) proves the live A6 publish against real
 PostgreSQL/Redis: the exact commands are `python -m uvicorn app.main:app --host 127.0.0.1
 --port 8000` (with `NIDAN_DATA_MODE=postgres`, `NIDAN_REQUIRE_POSTGRES=true`), then from `ai/`
