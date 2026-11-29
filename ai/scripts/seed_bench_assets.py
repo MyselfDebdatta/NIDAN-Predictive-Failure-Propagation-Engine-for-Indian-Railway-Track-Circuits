@@ -13,6 +13,7 @@ from datetime import date
 
 from nidan_ai.bench.generator import generate
 from nidan_ai.bench.scenarios import SCENARIO_NAMES
+from nidan_ai.config import SIGNAL_KEYS
 
 
 def quote(value: object) -> str:
@@ -30,6 +31,13 @@ def build_sql(scenario: str, seed: int) -> str:
             "insert into division (id, name) values "
             f"({quote(division)}, {quote('NIDAN-Bench ' + division)}) "
             "on conflict (id) do nothing;"
+        )
+    for signal_key in SIGNAL_KEYS:
+        statements.append(
+            "insert into signal_catalog (key, label, unit, baseline, normal_band) values "
+            f"({quote(signal_key)}, {quote('NIDAN-Bench ' + signal_key)}, "
+            f"{quote('bench')}, 0, {quote('advisory-only')}) "
+            "on conflict (key) do nothing;"
         )
     for cell in weather_cells:
         statements.append(
