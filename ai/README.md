@@ -4,7 +4,7 @@ Advisory, non-vital physics-twin and machine-learning scoring engine for Indian 
 
 > **Safety boundary:** `nidan-ai` reads telemetry and emits advisory risk assessments only. It holds no write path, credential, or API route to Electronic Interlocking, signals, routes, points, axle counters, or track-circuit hardware. The only outbound writes permitted are `POST /v1/ingest/telemetry` and `POST /v1/ingest/model-run`.
 >
-> **Bench-only disclaimer:** Metrics reported from `NIDAN-Bench` (`nidan-bench/0.1`) are simulation properties labelled by bench version, seed, split, and model version — never claims of field accuracy.
+> **Bench-only disclaimer:** Metrics reported from `NIDAN-Bench` (`nidan-bench/0.1`) are simulation properties labelled by bench version, seed, split, and model version  -  never claims of field accuracy.
 
 ## Installation (Python 3.12+)
 
@@ -63,4 +63,13 @@ docker run --rm nidan-ai --scenario monsoon-60d --seed 42 --dry-run
 ruff format --check ai
 ruff check ai
 pytest ai/tests -m "not slow and not integration"
+pytest ai/tests -m slow
 ```
+
+`ai-integration-ci` (`.github/workflows/ci.yml`) proves the live A6 publish against real
+PostgreSQL/Redis: the exact commands are `python -m uvicorn app.main:app --host 127.0.0.1
+--port 8000` (with `NIDAN_DATA_MODE=postgres`, `NIDAN_REQUIRE_POSTGRES=true`), then from `ai/`
+`python scripts/verify_live_publish.py --base-url http://127.0.0.1:8000 --database-url
+"$DATABASE_URL" --strict-health-signature --out-dir artifacts/live-publish`, followed by the
+frontend API-mode typecheck/lint/vitest/build with `VITE_DATA_SOURCE=api`. See `NOTES.md` for
+the recorded contract deviation and coverage disposition.

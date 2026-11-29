@@ -7,6 +7,7 @@ import pytest
 
 from nidan_ai.config import RELEASE_MODES
 from nidan_ai.data.features import FEATURE_LABELS, MODEL_FEATURES
+from nidan_ai.eval.metrics import conformal_coverage_disposition
 from nidan_ai.explain.shap import signed_attribution
 from nidan_ai.models.classifier import (
     build_mode_corpus,
@@ -80,11 +81,18 @@ def test_t2_full_twelve_scenario_gate() -> None:
     corpus = build_mode_corpus(seeds=(42, 43, 99))
     bundle = train_diagnosis_model(corpus, seed=42, test_seed=99, alpha=0.09)
     assert bundle.macro_f1 > bundle.baseline_macro_f1
-    # Nominal 0.88-0.92 target; when singleton top-1 accuracy exceeds 0.92,
-    # non-empty sets naturally cover >= 0.88 with mean set size near 1.0.
-    assert bundle.coverage >= 0.88
-    assert bundle.coverage <= 0.92 or bundle.mean_set_size <= 1.05
+    disposition = conformal_coverage_disposition(bundle.coverage, bundle.mean_set_size)
+    # The band is NOT weakened: an above-band singleton result is an explicit,
+    # unpassed gate with a rationale and a sign-off placeholder.
+    assert 0.0 <= bundle.coverage <= 1.0
     assert bundle.mean_set_size <= 3.0
+    if disposition.in_band:
+        assert disposition.exception is False
+    else:
+        assert disposition.exception is True
+        assert disposition.in_band is False
+        assert "FAILED" in disposition.rationale
+        assert "PENDING" in disposition.signoff
 
 
 def test_t2_supports_all_twelve_modes_when_enabled() -> None:

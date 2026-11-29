@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from nidan_ai.config import ECE_TARGET, PSI_THRESHOLD, RUL_COVERAGE_BAND
+from nidan_ai.eval.metrics import conformal_coverage_disposition
 
 MIN_SHADOW_DAYS = 28.0
 MAX_DIVISION_COVERAGE_GAP = 0.04
@@ -65,7 +66,8 @@ def evaluate_promotion_gates(
     max_division_gap: float = MAX_DIVISION_COVERAGE_GAP,
 ) -> tuple[bool, list[dict[str, Any]], list[str]]:
     """Evaluate all seven spec §13 promotion gates deterministically."""
-    coverage_ok = bool(obs.coverage >= 0.88 and (obs.coverage <= 0.92 or obs.mean_set_size <= 1.05))
+    coverage = conformal_coverage_disposition(obs.coverage, obs.mean_set_size)
+    coverage_ok = bool(coverage.in_band)
     rul_ok = bool(RUL_COVERAGE_BAND[0] <= obs.rul_coverage <= RUL_COVERAGE_BAND[1])
     gates = [
         {
@@ -76,9 +78,12 @@ def evaluate_promotion_gates(
         },
         {
             "name": "Coverage",
-            "rule": "Conformal coverage 0.88-0.92 (or singleton acc >= 0.92)",
-            "value": f"{obs.coverage:.4f}",
+            "rule": "Conformal coverage 0.88-0.92 (no silent singleton exception)",
+            "value": f"{obs.coverage:.4f} (mean set size {obs.mean_set_size:.3f})",
             "pass": coverage_ok and rul_ok,
+            "exception": coverage.exception,
+            "rationale": coverage.rationale,
+            "signoff": coverage.signoff,
         },
         {
             "name": "Subgroup parity",

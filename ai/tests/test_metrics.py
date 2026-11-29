@@ -10,6 +10,7 @@ from nidan_ai.eval.metrics import (
     bootstrap_ci,
     brier_score,
     c_index,
+    conformal_coverage_disposition,
     division_coverage_gap,
     division_interval_coverage_gap,
     expected_calibration_error,
@@ -74,3 +75,11 @@ def test_hand_computed_coverage_psi_c_index_and_macro_f1() -> None:
     )
     assert iby == pytest.approx({"ADRA": 1.0, "BKSC": 0.8})
     assert igap == pytest.approx(0.2)
+
+    in_band = conformal_coverage_disposition(0.90, 1.02)
+    assert in_band.in_band and not in_band.exception and in_band.as_gate()["pass"] is True
+    high = conformal_coverage_disposition(0.9483, 1.0)
+    assert high.exception and not high.in_band and high.as_gate()["pass"] is False
+    assert "PENDING" in high.signoff
+    low = conformal_coverage_disposition(0.82, 1.4)
+    assert not low.in_band and not low.exception and low.as_gate()["pass"] is False

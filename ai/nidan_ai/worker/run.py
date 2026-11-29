@@ -43,6 +43,7 @@ from nidan_ai.data.canonical import (
 )
 from nidan_ai.data.features import AssetContext, FeatureVector, build_features, context_from_asset
 from nidan_ai.eval.metrics import (
+    conformal_coverage_disposition,
     expected_calibration_error,
     population_stability_index,
 )
@@ -511,6 +512,9 @@ def run_scoring_pipeline(
     # Build leakage-safe features & single causal physics twin per asset (11-day window)
     vectors: dict[str, FeatureVector] = {}
     history_vectors: dict[str, list[FeatureVector]] = {}
+    # Benchmark expansion clones telemetry arrays; identical inputs give an identical causal
+    # twin. Cache by array identity so 500 synthetic circuits do not repeat 500 UKF passes.
+    twin_cache: dict[tuple[object, ...], TwinResult] = {}
     for aid in asset_ids:
         ctx = contexts[aid]
         tel = dataset.assets[aid]
@@ -540,14 +544,34 @@ def run_scoring_pipeline(
                     if occ_sig is not None and occ_sig.values.size == relay_sig.values.size
                     else None
                 )
-                twin_full = run_twin(
-                    ctx.line_params(),
-                    relay_ma=r_11d,
-                    feed_v=f_11d,
-                    occupied=o_11d,
-                    timestamps=ts_11d,
-                    dry_ballast_ohm_km=ctx.dry_ballast_ohm_km,
+                line = ctx.line_params()
+                cache_key: tuple[object, ...] = (
+                    id(relay_sig.values),
+                    id(feed_sig.values) if feed_sig is not None else None,
+                    id(occ_sig.values) if occ_sig is not None else None,
+                    line.length_km,
+                    line.rail_ohm_km,
+                    line.feed_v,
+                    line.source_ohm,
+                    line.relay_ohm,
+                    line.shunt_ohm,
+                    ctx.dry_ballast_ohm_km,
+                    start_11d,
+                    resolved_as_of,
                 )
+                cached_twin = twin_cache.get(cache_key)
+                if cached_twin is not None:
+                    twin_full = cached_twin
+                else:
+                    twin_full = run_twin(
+                        line,
+                        relay_ma=r_11d,
+                        feed_v=f_11d,
+                        occupied=o_11d,
+                        timestamps=ts_11d,
+                        dry_ballast_ohm_km=ctx.dry_ballast_ohm_km,
+                    )
+                    twin_cache[cache_key] = twin_full
 
         def _slice_twin(cutoff: datetime, _full: TwinResult = twin_full) -> TwinResult:
             if not _full.timestamps:
@@ -866,6 +890,9 @@ def run_scoring_pipeline(
         },
     ]
     mean_trust = float(np.mean([a["dataTrustScore"] for a in assessments]))
+    coverage_gate = conformal_coverage_disposition(
+        bundle.diagnosis.coverage, bundle.diagnosis.mean_set_size
+    )
     model_health = build_model_health(
         as_of=as_of_iso,
         window=f"{bench_version} ({bundle.split_name})",
@@ -932,13 +959,7 @@ def run_scoring_pipeline(
                 "value": f"{ece_zone:.4f}",
                 "pass": ece_zone <= 0.05,
             },
-            {
-                "name": "Conformal coverage",
-                "rule": "0.88-0.92 target (or singleton acc >= 0.92)",
-                "value": f"{bundle.diagnosis.coverage:.4f}",
-                "pass": bundle.diagnosis.coverage >= 0.88
-                and (bundle.diagnosis.coverage <= 0.92 or bundle.diagnosis.mean_set_size <= 1.05),
-            },
+            coverage_gate.as_gate(),
             {
                 "name": "RUL coverage",
                 "rule": "0.75-0.85 target",
@@ -994,6 +1015,8 @@ def run_scoring_pipeline(
         "t2_macro_f1": round(bundle.diagnosis.macro_f1, 4),
         "t2_coverage": round(bundle.diagnosis.coverage, 4),
         "t2_mean_set_size": round(bundle.diagnosis.mean_set_size, 4),
+        "t2_coverage_in_band": coverage_gate.in_band,
+        "t2_coverage_exception": coverage_gate.exception,
         "division_coverage_gap": round(bundle.diagnosis.division_coverage_gap, 4),
         "t4_c_index": round(bundle.survival.c_index, 4),
         "t4_rul_coverage": round(bundle.survival.coverage, 4),
@@ -1017,6 +1040,7 @@ def run_scoring_pipeline(
             bench_hash=bench_hash,
             metrics=run_metrics,
             negative_results=neg,
+            coverage_disposition=coverage_gate.as_gate(),
         )
         write_calibration_svg(
             rep / "calibration.svg",
@@ -1176,6 +1200,11 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(f"Scoring pipeline failed closed: {exc}", file=sys.stderr)
         return 1
+
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     if args.publish:
         try:

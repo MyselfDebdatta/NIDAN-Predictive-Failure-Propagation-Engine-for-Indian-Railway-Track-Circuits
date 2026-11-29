@@ -222,6 +222,7 @@ class AnomalyDetector:
         *,
         persistence: int = 0,
         tracker: CusumEwma | None = None,
+        isolation_score: float | None = None,
     ) -> AnomalyScore:
         matrix = vector.array(self.feature_names).reshape(1, -1)
         auto = float(self.autoencoder.score(matrix)[0])
@@ -237,10 +238,11 @@ class AnomalyDetector:
             pos, neg = tracker.update(context_z)
             ewma_val = tracker.ewma
             cusum_score = float(min(1.0, max(pos, neg) / max(tracker.threshold, 1e-6)))
-        isolation_score = 0.0
-        if self.isolation is not None:
-            raw = float(-self.isolation.score_samples(matrix)[0])
-            isolation_score = float(1.0 / (1.0 + np.exp(-(raw - 0.55) * 12.0)))
+        if isolation_score is None:
+            isolation_score = 0.0
+            if self.isolation is not None:
+                raw = float(-self.isolation.score_samples(matrix)[0])
+                isolation_score = float(1.0 / (1.0 + np.exp(-(raw - 0.55) * 12.0)))
         flicker = float(min(1.0, vector.get("flicker_rate_24h") / 4.0))
         slope = float(min(1.0, max(0.0, -vector.get("margin_slope_7d") / 0.8)))
         step = float(min(1.0, vector.get("step_score_24h") / 5.0))
@@ -298,8 +300,16 @@ class AnomalyDetector:
         tracker = CusumEwma()
         history: list[float] = []
         results: list[AnomalyScore] = []
-        for vector in vectors:
-            prelim = self.score(vector, persistence=0, tracker=tracker)
+        # One batched forest pass per chronological window instead of one call per sample.
+        isolation_scores: list[float] = [0.0] * len(vectors)
+        if self.isolation is not None and vectors:
+            matrix = np.vstack([vector.array(self.feature_names) for vector in vectors])
+            raw_scores = -np.asarray(self.isolation.score_samples(matrix), dtype=float)
+            isolation_scores = [
+                float(1.0 / (1.0 + np.exp(-(value - 0.55) * 12.0))) for value in raw_scores
+            ]
+        for vector, iso_score in zip(vectors, isolation_scores, strict=True):
+            prelim = self.score(vector, persistence=0, tracker=tracker, isolation_score=iso_score)
             history.append(prelim.score)
             pers = persistence_from_history(history, thr)
             results.append(

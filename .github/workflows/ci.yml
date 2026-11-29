@@ -223,3 +223,133 @@ jobs:
       - name: Run ai unit, contract and safety tests
         if: steps.check.outputs.has_ai == 'true'
         run: pytest ai/tests -v -m "not slow and not integration"
+
+  ai-integration-ci:
+    name: ai-integration-ci
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: nidan
+          POSTGRES_USER: nidan
+          POSTGRES_PASSWORD: nidan_dev_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U nidan -d nidan"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgresql://nidan:nidan_dev_password@localhost:5432/nidan
+      REDIS_URL: redis://localhost:6379/0
+      AUTH_MODE: dev
+      NIDAN_DATA_MODE: postgres
+      NIDAN_REQUIRE_POSTGRES: "true"
+      NIDAN_AI_API_BASE_URL: http://127.0.0.1:8000
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PostgreSQL client and Python packages
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          python -m pip install --upgrade pip
+          pip install -e backend
+          pip install -e "ai[dev]"
+
+      - name: Initialise PostgreSQL schema, seed, and Alembic baseline
+        working-directory: backend
+        env:
+          PGPASSWORD: nidan_dev_password
+        run: |
+          psql -h localhost -U nidan -d nidan -v ON_ERROR_STOP=1 -f db/0001_init.sql
+          psql -h localhost -U nidan -d nidan -v ON_ERROR_STOP=1 -f db/seed.sql
+          python -m alembic stamp 0001
+          python -m alembic upgrade head
+          python -m alembic current
+
+      - name: Register synthetic bench circuits as asset master rows (CI fixture only)
+        run: |
+          python ai/scripts/seed_bench_assets.py \
+            --scenario monsoon-60d --seed 42 > "$RUNNER_TEMP/bench_assets.sql"
+          psql -h localhost -U nidan -d nidan -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/bench_assets.sql"
+        env:
+          PGPASSWORD: nidan_dev_password
+          PYTHONPATH: ai
+
+      - name: Start backend API in live PostgreSQL mode
+        working-directory: backend
+        run: |
+          nohup python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 \
+            > "$RUNNER_TEMP/nidan-api.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/nidan-api.pid"
+
+      - name: Wait for /healthz liveness
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/healthz > /dev/null; then
+              echo "backend healthy after ${attempt} attempt(s)"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Backend did not become healthy:"
+          cat "$RUNNER_TEMP/nidan-api.log"
+          exit 1
+
+      - name: Live publish, idempotent replay and API read-back
+        working-directory: ai
+        run: |
+          python scripts/verify_live_publish.py \
+            --base-url http://127.0.0.1:8000 \
+            --database-url "$DATABASE_URL" \
+            --strict-health-signature \
+            --out-dir artifacts/live-publish
+
+      - name: Setup Bun for frontend API-mode checks
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+
+      - name: Frontend API-mode typecheck, lint, vitest and production build
+        working-directory: Nidan-Frontend
+        env:
+          VITE_DATA_SOURCE: api
+          VITE_API_BASE_URL: http://127.0.0.1:8000
+        run: |
+          bun install --frozen-lockfile
+          bunx tsc --noEmit
+          bun run lint
+          bunx vitest run
+          bun run build
+
+      - name: Upload live publish evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-live-publish-evidence
+          path: ai/artifacts/live-publish/
+          if-no-files-found: warn
+
+      - name: Stop backend API
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/nidan-api.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/nidan-api.pid")" || true
+          fi

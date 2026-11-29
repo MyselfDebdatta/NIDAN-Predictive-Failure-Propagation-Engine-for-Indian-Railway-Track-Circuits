@@ -38,6 +38,7 @@ def write_model_card(
     metrics: dict[str, Any],
     negative_results: list[str] | None = None,
     notes: list[str] | None = None,
+    coverage_disposition: dict[str, object] | None = None,
 ) -> Path:
     """Write the model card markdown, labelled bench-only."""
     target = Path(path)
@@ -64,6 +65,17 @@ def write_model_card(
     ]
     for key in sorted(metrics):
         lines.append(f"| `{key}` | {metrics[key]} |")
+    lines += ["", "## Conformal coverage disposition", ""]
+    if coverage_disposition is None:
+        lines.append("- No conformal coverage disposition was supplied for this run.")
+    else:
+        lines.append(f"- Rule: {coverage_disposition.get('rule', '')}")
+        lines.append(f"- Measured: {coverage_disposition.get('value', '')}")
+        lines.append(f"- Gate passed: {coverage_disposition.get('pass', False)}")
+        lines.append(f"- Explicit exception: {coverage_disposition.get('exception', False)}")
+        if coverage_disposition.get("exception"):
+            lines.append(f"- Rationale: {coverage_disposition.get('rationale', '')}")
+            lines.append(f"- Sign-off: {coverage_disposition.get('signoff', '')}")
     lines += [
         "",
         "## Safety statement",
