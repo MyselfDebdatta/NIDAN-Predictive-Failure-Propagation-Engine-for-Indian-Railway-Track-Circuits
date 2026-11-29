@@ -286,7 +286,7 @@ jobs:
 
       - name: Register synthetic bench circuits as asset master rows (CI fixture only)
         run: |
-          python -m nidan_ai.scripts.seed_bench_assets \
+          python ai/scripts/seed_bench_assets.py \
             --scenario monsoon-60d --seed 42 > "$RUNNER_TEMP/bench_assets.sql"
           psql -h localhost -U nidan -d nidan -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/bench_assets.sql"
         env:
