@@ -134,11 +134,18 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             str(item.get("assetId")): item for item in alerts_first if isinstance(item, dict)
         }
         rendered: list[dict[str, Any]] = []
+        deferred_preserved: list[str] = []
         for assessment in published:
             asset_id = str(assessment.get("assetId"))
             alert = by_asset.get(asset_id)
             if alert is None:
                 errors.append(f"published asset {asset_id} missing from /v1/alerts")
+                continue
+            # A deferred alert is a human workflow hold: publish_model_run deliberately
+            # leaves it on its current assessment. Verify the assessment was written,
+            # but do not expect the deferred alert's explanation/ranking to change.
+            if alert.get("deferral"):
+                deferred_preserved.append(asset_id)
                 continue
             sent_explanation = assessment.get("explanation", {})
             sent_ranking = assessment.get("ranking", {})
@@ -160,7 +167,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             rendered.append(
                 {
                     "assetId": asset_id,
-                    "h7d": alert.get("risk", {}).get("h7d"),
+                    "h7d": alert.get("risk", {}).get("h7d") or alert.get("risk", {}).get("h7D"),
                     "headline": alert.get("explanation", {}).get("physics", {}).get("headline"),
                 }
             )
@@ -232,6 +239,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "readBack": {
             "alertCount": len(alerts_first),
             "renderedSamples": rendered[:3],
+            "deferredAlertsPreserved": deferred_preserved,
             "modelHealthSignature": health.get("signature"),
             "riskAssessmentRowsBefore": rows_before,
             "riskAssessmentRowsAfter": rows_after,

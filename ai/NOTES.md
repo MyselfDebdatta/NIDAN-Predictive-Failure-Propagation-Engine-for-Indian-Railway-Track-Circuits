@@ -84,7 +84,10 @@ NIDAN addresses this explicitly (spec Sec. 7.3):
   return `modelRunId`, `snapshotId`, at least one assessment and `idempotentReplay=false`;
   replay must return the same IDs, `assessmentsWritten=0` and `idempotentReplay=true`, with an
   unchanged `risk_assessment` row count and alert inventory. It then reads back `/v1/alerts`
-  (headline and calibrated risk) and `/v1/models/health` (signature).
+  (headline and calibrated risk) and `/v1/models/health` (signature). Deferred alerts are a
+  human workflow hold: `publish_model_run` intentionally leaves them on their current
+  assessment, so the verifier records them under `deferredAlertsPreserved` instead of expecting
+  the new explanation/ranking to overwrite them.
 - **Liveness probe**: the real backend route is `/healthz`, not `/v1/health`; CI waits on the
   route the application actually exposes.
 - **Frontend API mode**: the same job runs `bun install --frozen-lockfile`, `bunx tsc --noEmit`,
