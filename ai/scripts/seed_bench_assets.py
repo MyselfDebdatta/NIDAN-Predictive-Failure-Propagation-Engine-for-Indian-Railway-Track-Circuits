@@ -22,8 +22,15 @@ def quote(value: object) -> str:
 def build_sql(scenario: str, seed: int) -> str:
     stream = generate(scenario, seed=seed)
     statements: list[str] = []
+    divisions = sorted({asset.division for asset in stream.assets})
     weather_cells = sorted({asset.weather_cell for asset in stream.assets})
     relay_rooms = sorted({asset.relay_room for asset in stream.assets})
+    for division in divisions:
+        statements.append(
+            "insert into division (id, name) values "
+            f"({quote(division)}, {quote('NIDAN-Bench ' + division)}) "
+            "on conflict (id) do nothing;"
+        )
     for cell in weather_cells:
         statements.append(
             "insert into weather_cell (id, label, lat, lon) values "
