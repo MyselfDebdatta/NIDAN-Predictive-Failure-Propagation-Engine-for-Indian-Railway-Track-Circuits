@@ -9,7 +9,7 @@
 - **Frontend (`Nidan-Frontend/src/lib/api.ts`)**: Frozen REST + WS contract; switches between demo fixtures and live API via `VITE_DATA_SOURCE=api`.
 
 ### Gaps Filled by `ai/` (`nidan-ai`)
-1. **Bench (`nidan_ai.bench`)**: No field telemetry dataset exists publicly; `NIDAN-Bench` (`nidan-bench/0.1`) provides a seeded, domain-randomised transmission-line generator with F1–F12 injectors, 12 canonical scenarios, and a SHA-256 manifest.
+1. **Bench (`nidan_ai.bench`)**: No field telemetry dataset exists publicly; `NIDAN-Bench` (`nidan-bench/0.1`) provides a seeded, domain-randomised transmission-line generator with F1-F12 injectors, 12 canonical scenarios, and a SHA-256 manifest.
 2. **Physics Twin (`nidan_ai.physics`)**: Implements the uniform lossy DC transmission line (`line.py`) and a 3-state Unscented Kalman Filter (`twin.py`) over `[log G_b, log r_eff, log feed_scale]` with Mahalanobis innovation gating.
 3. **Canonical Ingestion & Features (`nidan_ai.data`)**: Strict UTC enforcement (rejects naive timestamps), leakage-safe windowing ending at `as_of`, Theil-Sen slopes, flicker rate, timing percentiles, step detector, and exact reuse of `backend/app/ingestion/qc.py` trust penalties and closed-set flags.
 4. **Model Portfolio (`nidan_ai.models`)**:
@@ -26,11 +26,11 @@
 
 With terminal-only measurements (feed-end voltage $V_s$ and relay-end current $I_r$), a uniform transmission line with unknown distributed ballast conductance $G_b = 1/R_b$ and lumped series rail/bond resistance $r_{\text{eff}}$ is **not uniquely separable** from a single steady-state current sample: an increase in series resistance and a decrease in ballast resistance both reduce relay current.
 
-NIDAN addresses this explicitly (spec §7.3):
+NIDAN addresses this explicitly (spec Sec. 7.3):
 1. **Effective parameterisation**: The UKF estimates *effective* ballast conductance $G_b$ (and reports *effective* $r_{\text{eff}}$ and supply scale), never claiming a unique physical soil or joint decomposition.
 2. **Design priors**: Initial states and process-noise covariances are anchored to design parameters (`length_km`, `rail_ohm_km`, `dry_ballast_ohm_km`, `feed_v`, `source_ohm`, `relay_ohm`) from asset master data.
 3. **Uncertainty propagation**: Posterior covariance $P$ (delta-method $\sigma(G_b) \approx G_b \sqrt{P_{00}}$) and single-snapshot inversion sensitivity (`invert_ballast_with_uncertainty`) are emitted into feature vectors and assessment narratives.
-4. **Honest language**: Explanations always state *"effective ballast conductance"* and include a falsifier specifying a field measurement (e.g., 0.5 Ω shunt test or drop-away timing check) that would disprove the hypothesis. Full separation requires a second mid-line voltage tap or AC/AF phase-of-impedance telemetry.
+4. **Honest language**: Explanations always state *"effective ballast conductance"* and include a falsifier specifying a field measurement (e.g., 0.5 ohm shunt test or drop-away timing check) that would disprove the hypothesis. Full separation requires a second mid-line voltage tap or AC/AF phase-of-impedance telemetry.
 
 ---
 
@@ -40,15 +40,26 @@ NIDAN addresses this explicitly (spec §7.3):
   run with its `as_of`, ECE, conformal coverage, mean set size, RUL coverage, division coverage
   gap, PSI, contract validity and vital-write count. Observations are deduplicated by timestamp
   and retained for 30 snapshots; `first_seen_at`/`last_seen_at` drive the >= 28-day window.
-- **Seven promotion gates**: calibration (ECE <= 0.05), coverage (conformal 0.88-0.92, or
-  singleton accuracy >= 0.92), subgroup parity (max-min division coverage gap <= 0.04), drift
-  (PSI <= 0.20), shadow period, zero vital writes, and full Pydantic contract validity. All
-  must pass before `--promote-check` flips a candidate from `shadow` to `active`; a subsequent
-  failure demotes it and restores `previous_active_version`.
-- **Conservative coverage rule**: when the conformal predictor is so accurate that its set is
-  effectively always a singleton, empirical coverage can exceed the 0.92 target band. The
-  worker accepts coverage >= 0.88 only when `mean_set_size <= 1.05`, and reports the measured
-  value plus set size rather than widening sets or claiming a target it did not measure.
+- **Seven promotion gates**: calibration (ECE <= 0.05), coverage (conformal 0.88-0.92, strictly
+  enforced), subgroup parity (max-min division coverage gap <= 0.04), drift (PSI <= 0.20),
+  shadow period, zero vital writes, and full Pydantic contract validity. All must pass before
+  `--promote-check` flips a candidate from `shadow` to `active`; a subsequent failure demotes it
+  and restores `previous_active_version`.
+- **Explicit conformal coverage exception (GATE FAILURE, NOT WAIVED)**:
+  - Full 12-scenario held-out gate (`nidan-bench/0.1`, seeds 42/43 train+calibrate, seed 99 test,
+    alpha 0.09, held_out_n=174): measured coverage `0.9483`, mean set size `1.000`, above the
+    `0.88-0.92` target band. The gate row records `pass: false`.
+  - Rationale: every conformal set is already a singleton and top-1 accuracy is `0.9483`.
+    Widening a non-empty conformal set is a superset operation and can only increase coverage,
+    so no alpha or set-widening rule can bring this split into the upper half of the band. The
+    original exception rule silently accepted any coverage >= 0.88 when sets were near-singleton;
+    that rule has been removed. The measured value and set size are published without claiming
+    the target.
+  - Sign-off: **PENDING - S&T R&D assurance owner sign-off**. Promotion remains blocked for any
+    observation with out-of-band coverage. The same disposition is written into every generated
+    model card and into model-health gate rows.
+  - The A6 worker bundle uses a smaller scenario subset with coverage `0.9167` (in band), so its
+    runtime gate passes strictly; this does not retroactively pass the full-gate failure.
 - **Graph honesty**: `build_model_health` marks the propagation graph `Shadow` unless its
   station-bootstrap PR-AUC and P@k confidence intervals both exclude zero; `activeModels`
   counts only truly active models. `GraphRiskModel.fit` additionally supports a deterministic
@@ -60,3 +71,33 @@ NIDAN addresses this explicitly (spec §7.3):
   endpoint and no hardware write path.
 - **Read-only DB source**: `--source db` accepts `NIDAN_AI_READONLY_DATABASE_URL`,
   `NIDAN_AI_DATABASE_URL` or `DATABASE_URL` and issues `set transaction read only` plus SELECTs.
+
+---
+
+## 4. Live Publish and Frontend API-Mode Proof (follow-up audit)
+
+- **Live publish**: `ai-integration-ci` starts a real FastAPI server against PostgreSQL 16 and
+  Redis 7, applies `db/0001_init.sql`, `db/seed.sql`, Alembic baseline, registers the synthetic
+  bench circuits as asset master rows (CI fixture only), then runs
+  `python scripts/verify_live_publish.py --base-url http://127.0.0.1:8000 --database-url "$DATABASE_URL" --strict-health-signature --out-dir artifacts/live-publish`.
+  The script drives the real `nidan_ai.worker.run --publish` CLI twice: first publish must
+  return `modelRunId`, `snapshotId`, at least one assessment and `idempotentReplay=false`;
+  replay must return the same IDs, `assessmentsWritten=0` and `idempotentReplay=true`, with an
+  unchanged `risk_assessment` row count and alert inventory. It then reads back `/v1/alerts`
+  (headline and calibrated risk) and `/v1/models/health` (signature).
+- **Liveness probe**: the real backend route is `/healthz`, not `/v1/health`; CI waits on the
+  route the application actually exposes.
+- **Frontend API mode**: the same job runs `bun install --frozen-lockfile`, `bunx tsc --noEmit`,
+  `bun run lint`, `bunx vitest run` and `bun run build` with `VITE_DATA_SOURCE=api` and
+  `VITE_API_BASE_URL=http://127.0.0.1:8000`. `src/test/api-live-shape.test.tsx` validates live
+  `/v1/alerts` and `/v1/models/health` against the frontend's own fixture-derived shapes and
+  renders a published alert through the existing `ExplanationCard` screen component. No UI code
+  and no `src/lib/api.ts` change was needed.
+- **Known frozen-contract deviation (owner sign-off PENDING)**: the backend serialises
+  `RiskScores.h7d` as `h7D` (Pydantic alias generator) while the frontend `Alert` interface
+  expects `h7d`. The live-shape check records this alias explicitly instead of silently passing
+  it; the backend response model and the frontend adapter were left untouched as required.
+  Fixing the alias needs a separate backend-contract owner change.
+- **Performance**: batched T1 isolation-forest scoring and twin-result reuse for cloned
+  benchmark circuits keep the 500-circuit CPU scoring gate under 60 s (measured 38.19 s locally
+  after the change).

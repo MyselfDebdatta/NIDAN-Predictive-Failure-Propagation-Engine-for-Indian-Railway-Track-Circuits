@@ -2,7 +2,65 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
+
+from nidan_ai.config import CONFORMAL_TOLERANCE
+
+CONFORMAL_EXCEPTION_SIGNOFF = "PENDING - S&T R&D assurance owner sign-off"
+
+
+@dataclass(frozen=True, slots=True)
+class CoverageDisposition:
+    """Explicit disposition of a conformal coverage gate against spec section 13."""
+
+    in_band: bool
+    exception: bool
+    coverage: float
+    mean_set_size: float
+    rationale: str
+    signoff: str
+
+    def as_gate(self) -> dict[str, object]:
+        """Render as a model-health gate row (never hides a failure)."""
+        return {
+            "name": "Conformal coverage",
+            "rule": "0.88-0.92 target; above band only with a documented singleton exception",
+            "value": f"{self.coverage:.4f} (mean set size {self.mean_set_size:.3f})",
+            "pass": self.in_band,
+            "exception": self.exception,
+            "rationale": self.rationale if self.exception else "",
+            "signoff": self.signoff if self.exception else "",
+        }
+
+
+def conformal_coverage_disposition(coverage: float, mean_set_size: float) -> CoverageDisposition:
+    """Classify coverage without silently weakening the target band.
+
+    Widening non-empty conformal sets can only increase coverage, so an already-high
+    singleton accuracy cannot be brought into the band by widening. Such a result is an
+    explicit, unpassed gate with a rationale and a sign-off placeholder.
+    """
+    low, high = CONFORMAL_TOLERANCE
+    in_band = bool(low <= coverage <= high)
+    exception = bool(not in_band and coverage > high and mean_set_size <= 1.05)
+    rationale = ""
+    if exception:
+        rationale = (
+            f"Measured coverage {coverage:.4f} exceeds the {high:.2f} upper bound; sets are "
+            f"effectively singletons (mean size {mean_set_size:.3f}). Widening non-empty sets "
+            "cannot lower coverage, so no in-band result is attainable on this held-out split. "
+            "Gate remains FAILED pending assurance review."
+        )
+    return CoverageDisposition(
+        in_band=in_band,
+        exception=exception,
+        coverage=float(coverage),
+        mean_set_size=float(mean_set_size),
+        rationale=rationale,
+        signoff=CONFORMAL_EXCEPTION_SIGNOFF if exception else "",
+    )
 
 
 def expected_calibration_error(
