@@ -164,10 +164,18 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 f"ranking calibratedRisk not read back for {asset_id}",
                 errors,
             )
+            _check(
+                "h7d" in alert.get("risk", {}) and "h7D" not in alert.get("risk", {}),
+                f"risk.h7d alias not serialized for {asset_id}",
+                errors,
+            )
             rendered.append(
                 {
                     "assetId": asset_id,
-                    "h7d": alert.get("risk", {}).get("h7d") or alert.get("risk", {}).get("h7D"),
+                    "h7d": alert.get("risk", {}).get("h7d"),
+                    "h7dAliasCorrect": (
+                        "h7d" in alert.get("risk", {}) and "h7D" not in alert.get("risk", {})
+                    ),
                     "headline": alert.get("explanation", {}).get("physics", {}).get("headline"),
                 }
             )

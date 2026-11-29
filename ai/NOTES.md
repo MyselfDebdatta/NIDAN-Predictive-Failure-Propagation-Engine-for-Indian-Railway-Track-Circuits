@@ -96,11 +96,12 @@ NIDAN addresses this explicitly (spec Sec. 7.3):
   `/v1/alerts` and `/v1/models/health` against the frontend's own fixture-derived shapes and
   renders a published alert through the existing `ExplanationCard` screen component. No UI code
   and no `src/lib/api.ts` change was needed.
-- **Known frozen-contract deviation (owner sign-off PENDING)**: the backend serialises
-  `RiskScores.h7d` as `h7D` (Pydantic alias generator) while the frontend `Alert` interface
-  expects `h7d`. The live-shape check records this alias explicitly instead of silently passing
-  it; the backend response model and the frontend adapter were left untouched as required.
-  Fixing the alias needs a separate backend-contract owner change.
+- **Frozen-contract alias corrected (additive)**: `backend/app/models/alerts.py` now gives
+  `RiskScores.h7d` an explicit `Field(alias="h7d")`, matching `RiskAssessmentInput` in the
+  ingest route and the frontend `Alert` interface. The backend read model therefore serialises
+  `h7d` (not `h7D`); `CamelModel.populate_by_name=True` keeps field-name construction and all
+  existing inputs working. The live-shape check now asserts `alert.risk.h7d` directly, with no
+  test-only alias fallback. No UI component or `src/lib/api.ts` change was needed.
 - **Performance**: batched T1 isolation-forest scoring and twin-result reuse for cloned
   benchmark circuits keep the 500-circuit CPU scoring gate under 60 s (measured 38.19 s locally
   after the change).
